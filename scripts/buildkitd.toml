@@ -1,0 +1,4 @@
+# Config for the tutorial's buildx builder: the local registry speaks plain
+# HTTP, which BuildKit refuses by default.
+[registry."localhost:5001"]
+  http = true

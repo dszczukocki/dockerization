@@ -1,0 +1,80 @@
+# (15) One declarative file replaces the pile of `docker run` flags the
+# earlier steps typed by hand: ports, env, volumes, restart policy — and the
+# payoff, start-up ordering gated on real health instead of a `sleep`.
+#
+# `name:` fixes the project name so every object is dockerization-* and
+# `scripts/cleanup.sh` can find it. Labels do the same for the volume and
+# network, which don't inherit the container label.
+name: dockerization
+
+services:
+  # A stand-in dependency. The demo app doesn't query it — this step is about
+  # the orchestration primitives you'd use when it does: service networking,
+  # health-gated ordering, and a persistent volume.
+  db:
+    image: postgres:18-alpine
+    environment:
+      POSTGRES_PASSWORD: tutorial        # required by the image; demo-only
+    volumes:
+      - dbdata:/var/lib/postgresql        # named volume → data outlives the container (pg18 layout)
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres"]
+      interval: 2s
+      timeout: 3s
+      retries: 15
+    labels:
+      tutorial: dockerization
+    # No `ports:` on purpose — the database is reachable on the compose network
+    # only, never published to the host. (06's least-exposure, at the topology
+    # level: the blast radius of a leaked port is a port you never opened.)
+    # `ports:` is host→container; container→container needs nothing declared,
+    # since every service on the network can already reach every open port.
+
+  app:
+    # The take-home image from final/, unchanged. APP=node swaps in final-node.
+    image: dockerization/app:final-${APP:-java}
+    depends_on:
+      db:
+        # app is not started until pg_isready passes — no retry-loop in the app,
+        # no `sleep 10` in an entrypoint. (Compose then also surfaces the image's
+        # own HEALTHCHECK from step 07 as the app's health in `compose ps`.)
+        condition: service_healthy
+    ports:
+      - "8080:8080"        # HOST:CONTAINER — the only hole punched to the host.
+                           # Other services don't use this; they'd hit app:8080
+                           # on the network whether or not it were published.
+    mem_limit: 512m           # (07) the --memory flag, declared. The image's
+                              #      MaxRAMPercentage sizes the heap from THIS
+                              #      limit. Without it, the JVM sizes the heap
+                              #      from all memory of the Docker host/VM.
+    environment:
+      # The app ignores these; they show how you'd point it at the database —
+      # by its *service name* over compose's built-in DNS, never a hard-coded
+      # IP (which changes on every recreate) and never `localhost` (which,
+      # inside a container, means that container and nothing else).
+      DB_HOST: db
+      DB_PORT: "5432"
+    restart: unless-stopped
+    labels:
+      tutorial: dockerization
+
+volumes:
+  dbdata:
+    labels:
+      tutorial: dockerization
+
+networks:
+  # Declared only to label it — you get this network whether you write the
+  # block or not. `up` creates one user-defined bridge per project
+  # (dockerization_default), puts every service on it, and registers each
+  # service name in Docker's embedded DNS (127.0.0.11). That's the whole
+  # mechanism behind `DB_HOST: db`. Two consequences worth internalising:
+  #   - the *default* bridge a bare `docker run` joins has no name resolution
+  #     for containers, so containers outside this project can't resolve `db` — network
+  #     membership, not the host firewall, is the boundary;
+  #   - real stacks split it further (a `frontend` the proxy and app share, a
+  #     `backend` only the app and db share) so a compromised edge container
+  #     has no route to the database.
+  default:
+    labels:
+      tutorial: dockerization

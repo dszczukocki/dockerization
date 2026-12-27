@@ -1,0 +1,9 @@
+# ANTI-EXAMPLE — do not copy. Demonstrates how build args and ENV "secrets"
+# are permanently visible in the image metadata. See README for the reveal.
+FROM alpine:3.23
+
+ARG API_KEY
+ENV DEPLOY_TOKEN=t0ps3cret-baked-into-env
+
+RUN echo "pretending to fetch artifacts with key $API_KEY" \
+ && echo "$API_KEY" > /app-config-with-key.txt

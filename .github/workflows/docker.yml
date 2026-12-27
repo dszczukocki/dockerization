@@ -1,0 +1,94 @@
+# The tutorial, as a pipeline. Each step here is one lesson you did by hand,
+# now gating every push. `scripts/ci.sh` runs the same four stages locally.
+# This file is illustrative — it targets GitHub-hosted runners (native buildx,
+# keyless signing), not the local Docker-only setup the `make` steps use.
+# Pin each action by full commit SHA (`uses: owner/action@<sha>  # vX.Y.Z`),
+# for the same reason step 06 pins base images by digest: a tag can be moved.
+# This is not theory — see the trivy-action note below (CVE-2026-33634).
+# GHCR needs a lowercase image name: if your owner/repo has capitals, set IMAGE
+# by hand.
+name: docker
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+  packages: write        # push to GHCR
+  id-token: write        # keyless cosign signing via OIDC
+
+env:
+  IMAGE: ghcr.io/${{ github.repository }}
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # → 12  fail the build on Dockerfile smells before wasting a build on them
+      - name: Lint (hadolint)
+        uses: hadolint/hadolint-action@v3.1.0
+        with:
+          dockerfile: final/java/Dockerfile
+          # step 12: final/ has 2 known warnings (DL3025 on HEALTHCHECK, DL3066);
+          # fail only on errors. To fail on warnings, add hadolint ignore lines first.
+          failure-threshold: error
+
+      # → 08  the container-driver builder that can do sbom/provenance/multi-arch
+      - uses: docker/setup-buildx-action@v3
+
+      - uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      # → 17  the build time for the `created` label
+      - name: Build date
+        id: date
+        run: echo "now=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+
+      # → 04–08  multi-stage, cached, layered build
+      # → 11     provenance + SBOM attestations attached at build time
+      # → 17     OCI labels stamped from the pipeline's own git context
+      - name: Build & push
+        id: build
+        uses: docker/build-push-action@v6
+        with:
+          context: apps/java
+          file: final/java/Dockerfile
+          push: true
+          tags: ${{ env.IMAGE }}:${{ github.sha }}
+          provenance: true
+          sbom: true
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+          build-args: |
+            VCS_REF=${{ github.sha }}
+            SOURCE_URL=${{ github.server_url }}/${{ github.repository }}
+            BUILD_DATE=${{ steps.date.outputs.now }}
+
+      # → 10  the gate the local run leaves off: a HIGH/CRITICAL CVE fails here
+      - name: Scan (Trivy)
+        # SECURITY: on 2026-03-19, 76 of 77 trivy-action tags were repointed to
+        # credential-stealing malware (CVE-2026-33634). Use a release that you
+        # trust, and replace the tag with its full commit SHA:
+        #   git ls-remote https://github.com/aquasecurity/trivy-action refs/tags/v0.36.0
+        #   uses: aquasecurity/trivy-action@<40-char-sha>  # v0.36.0
+        uses: aquasecurity/trivy-action@v0.36.0
+        with:
+          image-ref: ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+          severity: HIGH,CRITICAL
+          exit-code: '1'          # ← the switch scripts/ci.sh leaves off
+
+      # → 14  sign the digest (not the tag) — keyless, no key file to leak
+      - uses: sigstore/cosign-installer@v3
+      - name: Sign
+        run: cosign sign --yes ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}
+
+      # → 09  everything downstream refers to the immutable digest, never :latest
+      - name: Summary
+        run: echo "shipped ${{ env.IMAGE }}@${{ steps.build.outputs.digest }}"

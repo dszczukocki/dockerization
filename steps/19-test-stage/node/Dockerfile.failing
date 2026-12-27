@@ -1,0 +1,17 @@
+# (19) Anti-example: what a red test does to the build. Adds a guaranteed-failing
+# test *inside the image* (nothing on your host changes), then runs the suite.
+# `docker build` exits non-zero and produces no image.
+#   docker build -f steps/19-test-stage/node/Dockerfile.failing apps/node; echo $?
+
+FROM node:24@sha256:392e1e23f34da768d8d1f4e502b64f200d3be3465934d4b7930f57d7e2fc1989
+WORKDIR /app
+COPY package*.json ./
+RUN --mount=type=cache,target=/root/.npm npm ci --omit=dev
+COPY src ./src
+COPY test ./test
+
+# A broken test, added only in this build — models a real regression a dev pushed.
+RUN printf "const { test } = require('node:test');\nconst assert = require('node:assert');\ntest('regression', () => assert.strictEqual(2 + 2, 5));\n" \
+      > test/regression.test.js
+
+RUN node --test

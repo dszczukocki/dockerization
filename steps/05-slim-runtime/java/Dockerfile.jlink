@@ -1,0 +1,42 @@
+# Variant C: jlink — build a custom Java runtime containing only the modules
+# the app needs, then drop it onto a bare alpine. Smallest JVM footprint;
+# you own the module list (jdeps can compute it for your real app).
+FROM maven:3.9-eclipse-temurin-25 AS build
+
+WORKDIR /app
+
+COPY pom.xml .
+RUN mvn -q dependency:go-offline
+
+COPY src ./src
+RUN mvn -q package -DskipTests
+
+RUN java -Djarmode=tools -jar target/app.jar extract --layers --destination extracted
+
+# Alpine JDK to produce an alpine-compatible (musl) runtime.
+FROM eclipse-temurin:25-alpine AS jre-build
+
+# Module list for a typical Spring Boot web app (find yours with jdeps).
+RUN "$JAVA_HOME/bin/jlink" \
+      --add-modules java.base,java.logging,java.naming,java.desktop,java.management,java.security.jgss,java.instrument,java.sql,java.net.http,jdk.unsupported \
+      --strip-debug --no-man-pages --no-header-files \
+      --compress=zip-6 \
+      --output /customjre
+
+FROM alpine:3.23
+
+ENV JAVA_HOME=/opt/java
+ENV PATH="$JAVA_HOME/bin:$PATH"
+
+COPY --from=jre-build /customjre "$JAVA_HOME"
+
+WORKDIR /app
+
+COPY --from=build /app/extracted/dependencies/ ./
+COPY --from=build /app/extracted/spring-boot-loader/ ./
+COPY --from=build /app/extracted/snapshot-dependencies/ ./
+COPY --from=build /app/extracted/application/ ./
+
+EXPOSE 8080
+
+ENTRYPOINT ["java", "-jar", "app.jar"]

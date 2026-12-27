@@ -1,0 +1,10 @@
+# Build output if someone compiles/installs on the host (the tutorial never does)
+apps/*/target/
+apps/*/node_modules/
+
+# Created by the learner during step 02; cleanup.sh removes them
+apps/*/junk/
+apps/*/.dockerignore
+
+.idea/
+*.iml

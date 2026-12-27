@@ -1,0 +1,28 @@
+# Variant B: distroless runtime. No shell, no package manager, no busybox —
+# nothing to exec into, for attackers or for you. Smallest attack surface,
+# hardest to debug (no `docker exec sh`). Already runs as non-root.
+FROM maven:3.9-eclipse-temurin-25 AS build
+
+WORKDIR /app
+
+COPY pom.xml .
+RUN mvn -q dependency:go-offline
+
+COPY src ./src
+RUN mvn -q package -DskipTests
+
+RUN java -Djarmode=tools -jar target/app.jar extract --layers --destination extracted
+
+FROM gcr.io/distroless/java25-debian13:nonroot
+
+WORKDIR /app
+
+COPY --from=build /app/extracted/dependencies/ ./
+COPY --from=build /app/extracted/spring-boot-loader/ ./
+COPY --from=build /app/extracted/snapshot-dependencies/ ./
+COPY --from=build /app/extracted/application/ ./
+
+EXPOSE 8080
+
+# Distroless java images have the JVM as entrypoint; give it the jar.
+CMD ["app.jar"]

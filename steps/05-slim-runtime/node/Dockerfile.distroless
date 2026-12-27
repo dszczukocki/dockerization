@@ -1,0 +1,28 @@
+# Variant B: distroless runtime. No shell, no package manager, no npm —
+# nothing to exec into, for attackers or for you. Smallest attack surface,
+# hardest to debug (no `docker exec sh`). Already runs as non-root.
+# (Java's third variant, jlink, has no node equivalent: node ships as one
+# binary, there is no module system to trim.)
+FROM node:24 AS build
+
+WORKDIR /app
+
+COPY package*.json ./
+RUN npm ci --omit=dev
+
+COPY src ./src
+
+FROM gcr.io/distroless/nodejs24-debian13:nonroot
+
+ENV NODE_ENV=production
+
+WORKDIR /app
+
+COPY --from=build /app/node_modules ./node_modules
+COPY --from=build /app/package.json ./package.json
+COPY --from=build /app/src ./src
+
+EXPOSE 8080
+
+# Distroless nodejs images have node as entrypoint; give it the script.
+CMD ["src/server.js"]

@@ -1,0 +1,12 @@
+# Copy this file to the build context root as `.dockerignore`
+# (step 02's README tells you when). With COPY . ., anything not listed
+# here ends up inside your image.
+junk/
+target/
+*.md
+*.iml
+.idea/
+.git/
+.dockerignore
+.env
+.env.*

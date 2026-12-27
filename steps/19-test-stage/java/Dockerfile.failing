@@ -1,0 +1,16 @@
+# (19) Anti-example: what a red test does to the build. This stage writes a
+# guaranteed-failing test *inside the image* (nothing on your host changes),
+# then runs the suite. `docker build` exits non-zero and produces no image.
+#   docker build -f steps/19-test-stage/java/Dockerfile.failing apps/java; echo $?
+
+FROM maven:3.9-eclipse-temurin-25@sha256:7e461cec477077c1d9e50b13df8aef9018764410f4c4cd7c34803f10c4c99e4c
+WORKDIR /app
+COPY pom.xml .
+RUN --mount=type=cache,target=/root/.m2 mvn -q dependency:go-offline
+COPY src ./src
+
+# A broken test, added only in this build — models a real regression a dev pushed.
+RUN printf 'package demo;\nimport org.junit.jupiter.api.Test;\nimport static org.junit.jupiter.api.Assertions.*;\nclass RegressionTest { @Test void math() { assertEquals(5, 2 + 2); } }\n' \
+      > src/test/java/demo/RegressionTest.java
+
+RUN --mount=type=cache,target=/root/.m2 mvn -q test
